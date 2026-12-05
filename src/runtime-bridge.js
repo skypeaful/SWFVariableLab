@@ -118,7 +118,7 @@ export function scanRuntime(player, options = {}) {
     }
   }
 
-  return { rows, targets, visited, truncated: false };
+  return { rows, targets, visited, truncated: cursor < queue.length || visited >= maxNodes || rows.length >= maxRows };
 }
 
 export function coerceEditedValue(text, oldValue) {
