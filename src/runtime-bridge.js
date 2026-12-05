@@ -4,40 +4,46 @@ const SKIP_KEYS = new Set([
   'listeners','_listeners','events','_events','callbacks','_callbacks','canvas','container','element',
   'window','document','ownerDocument','style','classList','buffer','byteLength','byteOffset','length'
 ]);
+
 const RESERVED = new Set([
-  '_ownProperties','_avm1Context','_prototype','_eventObserver','adaptee','scriptRefsToChilds',
   'id','name','type','visible','alpha','x','y','z','rotation','rotationX','rotationY','scaleX','scaleY',
   'width','height','index','parentId','assetType','tabIndex','mouseEnabled','mouseChildren','blendMode',
-  'filters','cacheAsBitmap','currentFrame','totalFrames','frameRate','stageWidth','stageHeight'
+  'filters','cacheAsBitmap','currentFrame','totalFrames','frameRate','stageWidth','stageHeight',
+  'loaderInfo','root','stage','transform','soundTransform','opaqueBackground','scrollRect'
 ]);
-const KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]{0,95}$/;
+
+const KEY_RE = /^[A-Za-z][A-Za-z0-9_$]{0,63}$/;
 const isPrimitive = v => v === null || ['string','number','boolean','bigint'].includes(typeof v);
 const isTraversable = v => v && typeof v === 'object' && !(v instanceof Date) && !(v instanceof RegExp) &&
   !(v instanceof ArrayBuffer) && !ArrayBuffer.isView(v) && !(v instanceof Promise);
 
 function displayValue(value) {
-  if (typeof value === 'string') return value.length > 180 ? `${value.slice(0, 177)}…` : value;
+  if (typeof value === 'string') return value.length > 120 ? `${value.slice(0, 117)}…` : value;
   if (typeof value === 'bigint') return `${value}n`;
   if (value === null) return 'null';
   return String(value);
 }
 
 /**
- * Bounded reflection of AwayFL's in-page runtime. This is intentionally a
- * debugger-style object graph scan, not a claim that every AVM local/private
- * trait can be enumerated or mutated.
+ * Quét gọn kiểu SWFMoney: chỉ lấy biến game trên root/AVM scope,
+ * ưu tiên khớp với tên biến trích xuất từ bytecode SWF để không bị rác.
  */
 export function scanRuntime(player, options = {}) {
-  const maxNodes = options.maxNodes ?? 2500;
-  const maxDepth = options.maxDepth ?? 5;
-  const maxRows = options.maxRows ?? 1800;
+  const maxNodes = options.maxNodes ?? 800;
+  const maxDepth = options.maxDepth ?? 4;
+  const maxRows = options.maxRows ?? 200;
+  const candidateSet = options.candidates instanceof Set
+    ? options.candidates
+    : new Set((options.candidates || []).map(String));
+
   const roots = [
-    ['player', player],
-    ['player.root', player?.root],
-    ['player._avmHandler', player?._avmHandler]
+    ['root', player?.root],
+    ['avm', player?._avmHandler]
   ].filter(([, value]) => isTraversable(value));
+
   const queue = roots.map(([path, value]) => ({ path, value, depth: 0 }));
   const seen = new WeakSet();
+  const seenNames = new Set();
   const rows = [];
   const targets = new Map();
   let visited = 0;
@@ -45,10 +51,16 @@ export function scanRuntime(player, options = {}) {
 
   const addRow = (path, key, value, source, getter, setter) => {
     if (rows.length >= maxRows) return;
+    if (seenNames.has(key)) return;
+    seenNames.add(key);
+
     const id = path;
     rows.push({
-      id, path, name: String(key), type: value === null ? 'null' : typeof value,
-      value: displayValue(value), rawValue: value, source
+      id, path, name: String(key),
+      type: value === null ? 'null' : typeof value,
+      value: displayValue(value),
+      rawValue: value,
+      source
     });
     targets.set(id, { get: getter, set: setter, path, name: String(key) });
   };
@@ -57,91 +69,56 @@ export function scanRuntime(player, options = {}) {
     const item = queue[cursor++];
     const obj = item.value;
     if (!isTraversable(obj) || seen.has(obj) || item.depth > maxDepth) continue;
-    seen.add(obj); visited++;
+    seen.add(obj);
+    visited++;
 
-    if (obj instanceof Map) {
-      let count = 0;
-      for (const [key, value] of obj.entries()) {
-        if (count++ >= 100) break;
-        const path = `${item.path}.[${JSON.stringify(String(key))}]`;
-        if (isPrimitive(value) && KEY_RE.test(String(key)) && !RESERVED.has(String(key))) {
-          addRow(path, key, value, 'Map', () => obj.get(key), next => obj.set(key, next));
-        } else if (isTraversable(value)) {
-          queue.push({ path, value, depth: item.depth + 1 });
+    // AVM1 _ownProperties (nơi AwayFL lưu biến ActionScript 1/2)
+    if (obj._ownProperties && typeof obj._ownProperties === 'object') {
+      const bag = obj._ownProperties;
+      for (const rawKey of Object.keys(bag)) {
+        const key = rawKey.startsWith('$Bg') ? rawKey.slice(3) : rawKey;
+        if (!KEY_RE.test(key) || RESERVED.has(key)) continue;
+        if (candidateSet.size > 0 && !candidateSet.has(key)) continue;
+
+        const propDesc = bag[rawKey];
+        const val = propDesc && 'value' in propDesc ? propDesc.value : undefined;
+        if (isPrimitive(val)) {
+          addRow(
+            `${item.path}.${key}`, key, val, 'AVM1',
+            () => bag[rawKey]?.value,
+            next => { if (bag[rawKey]) bag[rawKey].value = next; }
+          );
         }
       }
-      continue;
-    }
-
-    if (obj instanceof Set) {
-      let count = 0;
-      for (const value of obj.values()) {
-        if (count++ >= 60) break;
-        if (isTraversable(value)) queue.push({ path: `${item.path}.<Set>[${count - 1}]`, value, depth: item.depth + 1 });
-      }
-      continue;
     }
 
     let ownKeys;
     try { ownKeys = Object.getOwnPropertyNames(obj); } catch { continue; }
-    if (ownKeys.length > 600) ownKeys = ownKeys.slice(0, 600);
+    if (ownKeys.length > 300) ownKeys = ownKeys.slice(0, 300);
+
     for (const key of ownKeys) {
-      if (SKIP_KEYS.has(key) || key.startsWith('__') || key === '_children') continue;
+      if (SKIP_KEYS.has(key) || key.startsWith('_')) continue;
       let desc;
       try { desc = Object.getOwnPropertyDescriptor(obj, key); } catch { continue; }
-      if (!desc || !Object.prototype.hasOwnProperty.call(desc, 'value')) continue; // Never invoke getters.
+      if (!desc || !Object.prototype.hasOwnProperty.call(desc, 'value')) continue;
+
       const value = desc.value;
-      const path = Array.isArray(obj)
-        ? `${item.path}[${key}]`
-        : `${item.path}.${key}`;
+      const displayKey = key.startsWith('$Bg') ? key.slice(3) : key;
+
       if (isPrimitive(value)) {
-        const displayKey = key.startsWith('$Bg') ? key.slice(3) : key;
-        if (KEY_RE.test(displayKey) && !RESERVED.has(displayKey) && !displayKey.startsWith('_') && displayKey.length <= 96) {
-          addRow(path, displayKey, value, item.path, () => obj[key], next => { obj[key] = next; });
-        }
+        if (!KEY_RE.test(displayKey) || RESERVED.has(displayKey)) continue;
+        if (candidateSet.size > 0 && !candidateSet.has(displayKey)) continue;
+
+        const path = `${item.path}.${displayKey}`;
+        addRow(path, displayKey, value, item.path, () => obj[key], next => { obj[key] = next; });
       } else if (isTraversable(value) && item.depth < maxDepth) {
-        // Avoid traversing large media/rendering collections; keep runtime scopes and objects.
-        if ((Array.isArray(value) && value.length > 1000) || value instanceof Set) continue;
-        queue.push({ path, value, depth: item.depth + 1 });
-      }
-    }
-
-    // Display-list children are stored outside ordinary enumerable fields in AwayJS.
-    // Walk them explicitly with strict bounds so timeline MovieClips can be inspected.
-    try {
-      const childDesc = Object.getOwnPropertyDescriptor(obj, '_children');
-      const children = childDesc && Object.prototype.hasOwnProperty.call(childDesc, 'value') ? childDesc.value : null;
-      if (Array.isArray(children)) {
-        for (let i = 0; i < Math.min(children.length, 40); i++) {
-          if (isTraversable(children[i])) {
-            queue.push({ path: `${item.path}._children[${i}]`, value: children[i], depth: item.depth + 1 });
-          }
-        }
-      }
-    } catch { /* private or guarded child list */ }
-
-    // Inspect a few custom prototype data fields as well (AS3 traits can live off the instance).
-    let proto = null;
-    try { proto = Object.getPrototypeOf(obj); } catch {}
-    if (proto && proto !== Object.prototype && proto !== Array.prototype) {
-      let protoKeys = [];
-      try { protoKeys = Object.getOwnPropertyNames(proto); } catch {}
-      for (const key of protoKeys.slice(0, 40)) {
-        if (SKIP_KEYS.has(key) || key.startsWith('_') || RESERVED.has(key)) continue;
-        let desc;
-        try { desc = Object.getOwnPropertyDescriptor(proto, key); } catch { continue; }
-        if (!desc || !Object.prototype.hasOwnProperty.call(desc, 'value') || typeof desc.value === 'function') continue;
-        // Use the descriptor value for the snapshot; never invoke a possible
-        // instance getter while reflecting over prototype data properties.
-        const value = desc.value;
-        if (isPrimitive(value) && KEY_RE.test(key)) {
-          addRow(`${item.path}.[[prototype]].${key}`, key, value, `${item.path} prototype`, () => obj[key], next => { obj[key] = next; });
-        }
+        if (Array.isArray(value) && value.length > 200) continue;
+        queue.push({ path: `${item.path}.${key}`, value, depth: item.depth + 1 });
       }
     }
   }
 
-  return { rows, targets, visited, truncated: cursor < queue.length || visited >= maxNodes || rows.length >= maxRows };
+  return { rows, targets, visited, truncated: false };
 }
 
 export function coerceEditedValue(text, oldValue) {
