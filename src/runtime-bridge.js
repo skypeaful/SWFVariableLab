@@ -28,17 +28,6 @@ function displayValue(value) {
  * trait can be enumerated or mutated.
  */
 export function scanRuntime(player, options = {}) {
-<<<<<<< HEAD
-  const maxNodes = options.maxNodes ?? 12000;
-  const maxDepth = options.maxDepth ?? 8;
-  const maxRows = options.maxRows ?? 12000;
-  const roots = [
-    ['player', player],
-    ['player.root', player?.root],
-    ['player._avmHandler', player?._avmHandler],
-    ['window._AWAY_DEBUG_PLAYER_', window._AWAY_DEBUG_PLAYER_],
-    ['window._AWAY_DEBUG_STORAGE', window._AWAY_DEBUG_STORAGE]
-=======
   const maxNodes = options.maxNodes ?? 2500;
   const maxDepth = options.maxDepth ?? 5;
   const maxRows = options.maxRows ?? 1800;
@@ -46,19 +35,13 @@ export function scanRuntime(player, options = {}) {
     ['player', player],
     ['player.root', player?.root],
     ['player._avmHandler', player?._avmHandler]
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   ].filter(([, value]) => isTraversable(value));
   const queue = roots.map(([path, value]) => ({ path, value, depth: 0 }));
   const seen = new WeakSet();
   const rows = [];
   const targets = new Map();
-<<<<<<< HEAD
-  const objects = [];
-  let visited = 0;
-=======
   let visited = 0;
   let cursor = 0;
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 
   const addRow = (path, key, value, source, getter, setter) => {
     if (rows.length >= maxRows) return;
@@ -70,30 +53,17 @@ export function scanRuntime(player, options = {}) {
     targets.set(id, { get: getter, set: setter, path, name: String(key) });
   };
 
-<<<<<<< HEAD
-  while (queue.length && visited < maxNodes && rows.length < maxRows) {
-    const item = queue.shift();
-    const obj = item.value;
-    if (!isTraversable(obj) || seen.has(obj) || item.depth > maxDepth) continue;
-    seen.add(obj); visited++;
-    objects.push(obj);
-=======
   while (cursor < queue.length && visited < maxNodes && rows.length < maxRows) {
     const item = queue[cursor++];
     const obj = item.value;
     if (!isTraversable(obj) || seen.has(obj) || item.depth > maxDepth) continue;
     seen.add(obj); visited++;
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 
     if (obj instanceof Map) {
       let count = 0;
       for (const [key, value] of obj.entries()) {
-<<<<<<< HEAD
-        if (count++ >= 250) break;
-=======
         if (count++ >= 100) break;
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
-        const path = `${item.path}.<Map>[${JSON.stringify(String(key))}]`;
+        const path = `${item.path}.[${JSON.stringify(String(key))}]`;
         if (isPrimitive(value) && KEY_RE.test(String(key)) && !RESERVED.has(String(key))) {
           addRow(path, key, value, 'Map', () => obj.get(key), next => obj.set(key, next));
         } else if (isTraversable(value)) {
@@ -106,11 +76,7 @@ export function scanRuntime(player, options = {}) {
     if (obj instanceof Set) {
       let count = 0;
       for (const value of obj.values()) {
-<<<<<<< HEAD
-        if (count++ >= 120) break;
-=======
         if (count++ >= 60) break;
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
         if (isTraversable(value)) queue.push({ path: `${item.path}.<Set>[${count - 1}]`, value, depth: item.depth + 1 });
       }
       continue;
@@ -118,11 +84,7 @@ export function scanRuntime(player, options = {}) {
 
     let ownKeys;
     try { ownKeys = Object.getOwnPropertyNames(obj); } catch { continue; }
-<<<<<<< HEAD
-    if (ownKeys.length > 1500) ownKeys = ownKeys.slice(0, 1500);
-=======
     if (ownKeys.length > 600) ownKeys = ownKeys.slice(0, 600);
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
     for (const key of ownKeys) {
       if (SKIP_KEYS.has(key) || key.startsWith('__') || key === '_children') continue;
       let desc;
@@ -150,11 +112,7 @@ export function scanRuntime(player, options = {}) {
       const childDesc = Object.getOwnPropertyDescriptor(obj, '_children');
       const children = childDesc && Object.prototype.hasOwnProperty.call(childDesc, 'value') ? childDesc.value : null;
       if (Array.isArray(children)) {
-<<<<<<< HEAD
-        for (let i = 0; i < Math.min(children.length, 120); i++) {
-=======
         for (let i = 0; i < Math.min(children.length, 40); i++) {
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
           if (isTraversable(children[i])) {
             queue.push({ path: `${item.path}._children[${i}]`, value: children[i], depth: item.depth + 1 });
           }
@@ -168,23 +126,14 @@ export function scanRuntime(player, options = {}) {
     if (proto && proto !== Object.prototype && proto !== Array.prototype) {
       let protoKeys = [];
       try { protoKeys = Object.getOwnPropertyNames(proto); } catch {}
-<<<<<<< HEAD
-      for (const key of protoKeys.slice(0, 80)) {
-=======
       for (const key of protoKeys.slice(0, 40)) {
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
         if (SKIP_KEYS.has(key) || key.startsWith('_') || RESERVED.has(key)) continue;
         let desc;
         try { desc = Object.getOwnPropertyDescriptor(proto, key); } catch { continue; }
         if (!desc || !Object.prototype.hasOwnProperty.call(desc, 'value') || typeof desc.value === 'function') continue;
-<<<<<<< HEAD
-        let value;
-        try { value = obj[key]; } catch { continue; }
-=======
         // Use the descriptor value for the snapshot; never invoke a possible
         // instance getter while reflecting over prototype data properties.
         const value = desc.value;
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
         if (isPrimitive(value) && KEY_RE.test(key)) {
           addRow(`${item.path}.[[prototype]].${key}`, key, value, `${item.path} prototype`, () => obj[key], next => { obj[key] = next; });
         }
@@ -192,11 +141,7 @@ export function scanRuntime(player, options = {}) {
     }
   }
 
-<<<<<<< HEAD
-  return { rows, targets, objects, visited, truncated: queue.length > 0 || visited >= maxNodes || rows.length >= maxRows };
-=======
   return { rows, targets, visited, truncated: cursor < queue.length || visited >= maxNodes || rows.length >= maxRows };
->>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 }
 
 export function coerceEditedValue(text, oldValue) {
