@@ -83,7 +83,6 @@ function renderRuntimeRows() {
     tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">${state.player ? 'Không có thuộc tính runtime phù hợp bộ lọc.' : 'Chạy SWF bằng AwayFL để dò các thuộc tính runtime.'}</td></tr>`;
     return;
   }
-  // Keep typing stable: do not replace the table while a value editor has focus.
   const active = document.activeElement;
   if (active?.classList?.contains('value-input')) return;
   tbody.innerHTML = rows.slice(0, 600).map(row => {
@@ -91,7 +90,7 @@ function renderRuntimeRows() {
     const lock = state.locks.get(row.id);
     const displayed = locked ? lock.value : row.value;
     return `<tr data-row="${escapeHtml(row.id)}">
-      <td><span class="var-name" title="${escapeHtml(row.name)}">${escapeHtml(row.name)}</span><span class="var-path" title="${escapeHtml(`${row.path} · ${row.source || ''} · ${row.operation || ''} · ${row.accessCount ? `${row.accessCount} lần` : ''}`)}">${escapeHtml(row.path)}${row.source ? ` · ${escapeHtml(row.source)}` : ''}${row.operation ? ` · ${escapeHtml(row.operation)}` : ''}</span></td>
+      <td><span class="var-name" title="${escapeHtml(row.name)}">${escapeHtml(row.name)}</span><span class="var-path" title="${escapeHtml(`${row.path} · ${row.source || ''}`)}">${escapeHtml(row.path)}${row.source ? ` · ${escapeHtml(row.source)}` : ''}</span></td>
       <td><input class="value-input" data-value="${escapeHtml(row.id)}" value="${escapeHtml(displayed)}" aria-label="Giá trị ${escapeHtml(row.name)}"></td>
       <td><input class="lock-check" type="checkbox" data-lock="${escapeHtml(row.id)}" ${locked ? 'checked' : ''} aria-label="Khóa ${escapeHtml(row.name)}"></td>
       <td><button class="apply-button" data-apply="${escapeHtml(row.id)}" title="Áp dụng">↵</button></td>
@@ -176,7 +175,6 @@ function resolveManualPath(path) {
   if (Object.prototype.hasOwnProperty.call(aliases, parts[0])) {
     owner = aliases[parts.shift()];
   } else {
-    // A bare ActionScript-style name is tried against the two most useful roots.
     const name = parts.length ? parts[0] : String(path);
     for (const candidate of [state.player?.root, state.player?._avmHandler, state.player]) {
       if (candidate && name in candidate) { owner = candidate; break; }
@@ -205,11 +203,11 @@ function resolveManualPath(path) {
 function refreshRuntime(render = true) {
   if (!state.player) return;
   try {
-    // Explicit, bounded scan only. No VM/prototype hooks and no periodic graph walk.
     const result = scanRuntime(state.player, {
-      maxNodes: 2500,
-      maxDepth: 5,
-      maxRows: 1800
+      maxNodes: 800,
+      maxDepth: 4,
+      maxRows: 200,
+      candidates: new Set((state.analysis?.variables || []).map(v => v.name))
     });
     state.runtimeRows = result.rows;
     state.targets = new Map(result.targets);
@@ -224,7 +222,6 @@ function refreshRuntime(render = true) {
       }
     }
 
-    // Restore imported locks only after the matching object is found by a scan.
     const remainingProfileItems = [];
     for (const pending of state.profilePending) {
       const row = state.runtimeRows.find(r => r.path === pending.path || (r.name === pending.name && r.path.endsWith(`.${pending.name}`)));
@@ -242,7 +239,7 @@ function refreshRuntime(render = true) {
     state.profilePending = remainingProfileItems;
     syncLockTimer();
 
-    $('scanInfo').textContent = `${result.visited.toLocaleString('vi-VN')} đối tượng đã dò · ${result.rows.length.toLocaleString('vi-VN')} thuộc tính · không can thiệp VM${result.truncated ? ' · đã giới hạn phạm vi' : ''}`;
+    $('scanInfo').textContent = `${result.visited.toLocaleString('vi-VN')} đối tượng · ${result.rows.length.toLocaleString('vi-VN')} biến game · không can thiệp VM`;
     $('scanBadge').textContent = 'SNAPSHOT';
     $('scanBadge').classList.add('live');
     if (render) renderRuntimeRows();
@@ -262,7 +259,6 @@ function enforceLocks() {
 
 function syncLockTimer() {
   if (state.locks.size && !state.lockTimer) {
-    // Locking is opt-in. No timer runs at all while the user has no locked variables.
     state.lockTimer = setInterval(enforceLocks, 300);
   } else if (!state.locks.size && state.lockTimer) {
     clearInterval(state.lockTimer);
@@ -338,7 +334,7 @@ async function startPlayer() {
     stageAlign: 'C',
     skipFramesOfScene: 0,
     progressParserWeigth: 1,
-    debug: true,
+    debug: false,
     baseUrl: location.href,
     resources: [],
     binary: [binaryRecord],
@@ -360,11 +356,10 @@ async function startPlayer() {
       $('rescanButton').disabled = false;
       $('profileExport').disabled = false;
       setStatus('Đã nạp SWF bằng AwayFL.', 'Đang chạy');
-      setPlayerMessage('Runtime đã nạp xong. Đang dò đối tượng và thuộc tính…');
+      setPlayerMessage('Runtime đang chạy mượt. Nhấn “Dò biến” nếu cần quét lại.');
       log(`AwayFL đã nạp ${state.file.name} (${state.analysis.signature} → FWS).`);
       refreshRuntime(true);
       if (state.runtimeTimer) clearInterval(state.runtimeTimer);
-      // Read only rows already discovered; never repeat the recursive object scan.
       state.runtimeTimer = setInterval(updateValueCells, 1500);
       syncLockTimer();
       renderRuntimeRows();
@@ -381,8 +376,6 @@ async function startPlayer() {
 }
 
 function updateValueCells() {
-  // Update only the rows currently mounted in the table (at most 600).
-  // This is intentionally a shallow value refresh, never a graph traversal.
   for (const input of $('variableRows').querySelectorAll('[data-value]')) {
     if (document.activeElement === input) continue;
     const id = input.dataset.value;
@@ -519,6 +512,52 @@ async function importProfile(file) {
     log(`Đã nhập profile: ${importedCount} mục; ${state.profilePending.length} mục chưa ghép được sẽ tiếp tục chờ.`);
   } catch (err) { log(`Nạp profile thất bại: ${err.message || err}`, 'error'); }
 }
+
+// Tự động chèn bàn phím ảo ngay dưới khung Flash (không cần sửa index.html)
+function initVirtualPad() {
+  const viewport = $('playerViewport');
+  if (!viewport || $('virtualPad')) return;
+  const pad = document.createElement('div');
+  pad.id = 'virtualPad';
+  pad.className = 'virtual-pad';
+  pad.setAttribute('aria-label', 'Phím điều khiển ảo');
+  pad.innerHTML = `
+    <button type="button" class="vpad-btn vpad-primary" data-key="ArrowDown" data-code="ArrowDown" data-keycode="40">↓ Thả móc</button>
+    <button type="button" class="vpad-btn" data-key="ArrowUp" data-code="ArrowUp" data-keycode="38">↑ Ném mìn</button>
+    <button type="button" class="vpad-btn" data-key=" " data-code="Space" data-keycode="32">Space</button>
+  `;
+  viewport.insertAdjacentElement('afterend', pad);
+
+  const dispatchVirtualKey = (type, key, code, keyCode) => {
+    const opts = { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true };
+    const target = viewport.querySelector('canvas') || window;
+    target.dispatchEvent(new KeyboardEvent(type, opts));
+    if (target !== window) window.dispatchEvent(new KeyboardEvent(type, opts));
+  };
+
+  pad.querySelectorAll('.vpad-btn').forEach(btn => {
+    const { key, code, keycode } = btn.dataset;
+    const kc = Number(keycode);
+    let pressed = false;
+    const down = e => {
+      e.preventDefault();
+      if (!state.player || pressed) return;
+      pressed = true;
+      dispatchVirtualKey('keydown', key, code, kc);
+    };
+    const up = e => {
+      e.preventDefault();
+      if (!pressed) return;
+      pressed = false;
+      dispatchVirtualKey('keyup', key, code, kc);
+    };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  });
+}
+initVirtualPad();
 
 $('swfFile').addEventListener('change', e => openSwf(e.target.files?.[0]));
 $('runButton').addEventListener('click', startPlayer);
