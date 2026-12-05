@@ -31,25 +31,25 @@ function displayValue(value) {
 }
 
 /**
- * Tìm nhanh AVM1Context của AwayFL (không duyệt vào nhánh đồ họa).
+ * Tìm nhanh AVM1Context của AwayFL mà không gọi getter hay đi vào nhánh đồ họa.
  */
-function findAVM1Context(player) {
+export function findAVM1Context(player) {
   const direct =
     player?._avmHandler?._factory?.avm1Context ||
     player?._avmHandler?.avm1Context ||
     player?._avmStage?._avm1Context ||
     player?.avm1Context ||
     null;
-  if (direct && (typeof direct.resolveLevel === 'function' || typeof direct.resolveTarget === 'function')) {
+  if (direct && (typeof direct.resolveLevel === 'function' || typeof direct.resolveTarget === 'function' || direct.globals)) {
     return direct;
   }
 
-  const queue = [player?._avmHandler, player?.root, player].filter(isTraversable);
+  const queue = [player?._avmHandler, player?._avmStage, player?.root, player].filter(isTraversable);
   const seen = new WeakSet();
   let cursor = 0;
   let steps = 0;
 
-  while (cursor < queue.length && steps < 250) {
+  while (cursor < queue.length && steps < 200) {
     const obj = queue[cursor++];
     if (!isTraversable(obj) || seen.has(obj)) continue;
     seen.add(obj);
@@ -74,8 +74,8 @@ function findAVM1Context(player) {
 }
 
 /**
- * Cơ chế SWFMoney: dùng danh sách biến trích từ bytecode SWF để hỏi thẳng
- * AVM1 _level0 bằng alGet/alPut (tương đương GetVariable/SetVariable của Flash).
+ * Đọc tất cả AVM1MovieClip / AVM1Object cấp root (_level0, _root, _children._adapter)
+ * rồi dò biến theo cơ chế SWFMoney: hỏi thẳng từng candidate bằng alGet + đọc _ownProperties.
  */
 export function scanRuntime(player, options = {}) {
   const maxNodes = options.maxNodes ?? 1500;
@@ -105,64 +105,123 @@ export function scanRuntime(player, options = {}) {
     targets.set(id, { get: getter, set: setter, path, name: String(key) });
   };
 
-  // --- NHÁNH 1: SWFMoney Mode cho AVM1 (hỏi trực tiếp _level0 bằng alGet/alPut) ---
+  // --- NHÁNH 1: SWFMoney Mode cho AVM1 ---
   const avm1Context = findAVM1Context(player);
-  if (avm1Context) {
-    const scopes = [];
-    const seenScopes = new WeakSet();
-    const pushScope = (label, obj) => {
-      if (isTraversable(obj) && typeof obj.alGet === 'function' && typeof obj.alPut === 'function' && !seenScopes.has(obj)) {
-        seenScopes.add(obj);
-        scopes.push([label, obj]);
-      }
-    };
+  const scopes = [];
+  const seenScopes = new WeakSet();
 
+  const pushScope = (label, obj) => {
+    if (!isTraversable(obj) || seenScopes.has(obj)) return;
+    if (typeof obj.alGet === 'function' || (obj._ownProperties && typeof obj._ownProperties === 'object')) {
+      seenScopes.add(obj);
+      scopes.push([label, obj]);
+    }
+  };
+
+  if (avm1Context) {
     try { pushScope('_level0', avm1Context.resolveLevel?.(0)); } catch {}
+    try { pushScope('_level0', avm1Context.levels?.[0]); } catch {}
+    try { pushScope('_root', avm1Context.root); } catch {}
     try { pushScope('_root', avm1Context.resolveTarget?.('/')); } catch {}
     try { pushScope('_root', avm1Context.resolveTarget?.('_root')); } catch {}
     if (avm1Context.globals) pushScope('_global', avm1Context.globals);
+  }
 
-    // 1a. Hỏi thẳng từng biến ứng viên từ bytecode SWF (giống FlashPlayer.GetVariable)
+  // Thu thập thêm adapter AVM1 từ cây hiển thị của AwayFL (root & _avmStage)
+  const displayQueue = [player?.root, player?._avmStage].filter(isTraversable).map(n => ({ node: n, depth: 0 }));
+  const seenDisplay = new WeakSet();
+  for (let d = 0; d < displayQueue.length && d < 80; d++) {
+    const { node, depth } = displayQueue[d];
+    if (seenDisplay.has(node)) continue;
+    seenDisplay.add(node);
+
+    const adapterDesc = Object.getOwnPropertyDescriptor(node, '_adapter') || Object.getOwnPropertyDescriptor(node, 'adapter');
+    const adapter = adapterDesc && Object.prototype.hasOwnProperty.call(adapterDesc, 'value') ? adapterDesc.value : null;
+    if (adapter) pushScope(depth === 0 ? '_level0' : (node.name || `clip${d}`), adapter);
+
+    if (depth < 2) {
+      const chDesc = Object.getOwnPropertyDescriptor(node, '_children');
+      const children = chDesc && Object.prototype.hasOwnProperty.call(chDesc, 'value') ? chDesc.value : null;
+      if (Array.isArray(children)) {
+        for (let i = 0; i < Math.min(children.length, 30); i++) {
+          if (isTraversable(children[i])) displayQueue.push({ node: children[i], depth: depth + 1 });
+        }
+      }
+    }
+  }
+
+  if (scopes.length > 0) {
     for (const [label, scope] of scopes) {
       visited++;
-      for (const name of candidates) {
-        if (rows.length >= maxRows) break;
-        if (!KEY_RE.test(name) || RESERVED.has(name) || name.startsWith('_')) continue;
-        let val;
-        try { val = scope.alGet(name); } catch { continue; }
-        if (val !== undefined && isPrimitive(val)) {
-          addRow(
-            `${label}.${name}`, name, val, 'AVM1',
-            () => scope.alGet(name),
-            next => scope.alPut(name, next)
-          );
+      const hasAlGet = typeof scope.alGet === 'function' && typeof scope.alPut === 'function';
+
+      // 1a. Hỏi thẳng từng biến ứng viên từ bytecode SWF (giống SWFMoney GetVariable)
+      if (hasAlGet) {
+        for (const name of candidates) {
+          if (rows.length >= maxRows) break;
+          if (!KEY_RE.test(name) || RESERVED.has(name) || name.startsWith('_')) continue;
+          let val;
+          try { val = scope.alGet(name); } catch { continue; }
+          if (val !== undefined && isPrimitive(val)) {
+            addRow(
+              `${label}.${name}`, name, val, 'AVM1',
+              () => scope.alGet(name),
+              next => scope.alPut(name, next)
+            );
+          }
         }
       }
 
-      // 1b. Quét thêm các biến tự có trên _level0 (phòng trường hợp biến tạo động)
-      let ownKeys = [];
-      try {
-        if (typeof scope.alGetOwnPropertiesKeys === 'function') {
-          ownKeys = scope.alGetOwnPropertiesKeys();
+      // 1b. Đọc trực tiếp _ownProperties (tất cả biến gốc do game tạo trên _level0)
+      let ownDesc;
+      try { ownDesc = Object.getOwnPropertyDescriptor(scope, '_ownProperties'); } catch {}
+      const bag = ownDesc && Object.prototype.hasOwnProperty.call(ownDesc, 'value') ? ownDesc.value : null;
+      if (bag && typeof bag === 'object') {
+        const entries = bag instanceof Map ? [...bag.entries()] : Object.entries(bag);
+        for (const [rawKey, propDesc] of entries) {
+          if (rows.length >= maxRows) break;
+          const key = String(rawKey);
+          if (!KEY_RE.test(key) || RESERVED.has(key) || key.startsWith('_')) continue;
+
+          const hasValField = propDesc && typeof propDesc === 'object' && Object.prototype.hasOwnProperty.call(propDesc, 'value');
+          const val = hasValField ? propDesc.value : propDesc;
+          if (val !== undefined && isPrimitive(val)) {
+            addRow(
+              `${label}.${key}`, key, val, 'AVM1',
+              () => hasAlGet ? scope.alGet(rawKey) : (hasValField ? bag[rawKey]?.value : bag[rawKey]),
+              next => {
+                if (hasAlGet) scope.alPut(rawKey, next);
+                else if (hasValField && bag[rawKey]) bag[rawKey].value = next;
+                else bag[rawKey] = next;
+              }
+            );
+          }
         }
-      } catch {}
-      for (const rawKey of ownKeys) {
-        if (rows.length >= maxRows) break;
-        const key = String(rawKey);
-        if (!KEY_RE.test(key) || RESERVED.has(key) || key.startsWith('_')) continue;
-        let val;
-        try { val = scope.alGet(rawKey); } catch { continue; }
-        if (val !== undefined && isPrimitive(val)) {
-          addRow(
-            `${label}.${key}`, key, val, 'AVM1',
-            () => scope.alGet(rawKey),
-            next => scope.alPut(rawKey, next)
-          );
+      }
+
+      // 1c. Dùng alGetKeys() chuẩn của AwayFL/Shumway nếu có
+      if (hasAlGet && typeof scope.alGetKeys === 'function') {
+        let keys = [];
+        try { keys = scope.alGetKeys() || []; } catch {}
+        for (const rawKey of keys) {
+          if (rows.length >= maxRows) break;
+          const key = String(rawKey);
+          if (!KEY_RE.test(key) || RESERVED.has(key) || key.startsWith('_')) continue;
+          let val;
+          try { val = scope.alGet(rawKey); } catch { continue; }
+          if (val !== undefined && isPrimitive(val)) {
+            addRow(
+              `${label}.${key}`, key, val, 'AVM1',
+              () => scope.alGet(rawKey),
+              next => scope.alPut(rawKey, next)
+            );
+          }
         }
       }
     }
 
     if (rows.length > 0) {
+      rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
       return { rows, targets, visited, truncated: rows.length >= maxRows };
     }
   }
