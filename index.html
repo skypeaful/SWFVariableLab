@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111827" />
+  <title>SWF Variable Lab — AwayFL</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark">SWF</div>
+      <div class="brand-copy">
+        <strong>SWF Variable Lab</strong>
+        <span>AwayFL runtime inspector</span>
+      </div>
+      <div class="topbar-spacer"></div>
+      <span class="runtime-pill"><i></i> AWAYFL</span>
+      <span id="runtimeStatus" class="status-text">Chưa nạp SWF</span>
+    </header>
+
+    <main class="workspace">
+      <section class="left-column">
+        <section class="toolbar panel">
+          <label class="primary-button" for="swfFile"><span>＋</span> Mở SWF</label>
+          <input id="swfFile" type="file" accept=".swf,.fsw,application/x-shockwave-flash,application/octet-stream" />
+          <button id="runButton" class="button" disabled>▶ Chạy game</button>
+          <button id="pauseButton" class="button" disabled>Ⅱ Tạm dừng</button>
+          <button id="stepButton" class="button" disabled>↦ Một frame</button>
+          <button id="rescanButton" class="button" disabled>⟳ Dò biến</button>
+          <div class="toolbar-spacer"></div>
+          <button id="profileExport" class="button subtle" disabled>Xuất profile</button>
+          <label class="button subtle file-button" for="profileImport">Nạp profile</label>
+          <input id="profileImport" type="file" accept=".json,application/json" />
+        </section>
+
+        <section class="player-panel panel">
+          <div class="section-heading">
+            <div>
+              <h2>Flash stage</h2>
+              <p id="fileSummary">Chọn tệp .swf hoặc .fsw để bắt đầu</p>
+            </div>
+            <div class="player-actions">
+              <button id="fitButton" class="icon-button" title="Vừa khung">⛶</button>
+              <button id="fullscreenButton" class="icon-button" title="Toàn màn hình">⛶</button>
+            </div>
+          </div>
+          <div id="playerViewport" class="player-viewport">
+            <div id="playerPlaceholder" class="player-placeholder">
+              <div class="placeholder-icon">▧</div>
+              <strong>Chưa có nội dung Flash</strong>
+              <span>Mở một tệp SWF để phân tích và chạy bằng AwayFL</span>
+            </div>
+          </div>
+          <div class="player-footer">
+            <span id="playerMessage">Awaiting SWF file</span>
+            <span id="avmVersion">AVM —</span>
+          </div>
+        </section>
+
+        <section class="metadata-grid">
+          <div class="meta-card panel"><span>Định dạng</span><strong id="metaFormat">—</strong></div>
+          <div class="meta-card panel"><span>Flash version</span><strong id="metaVersion">—</strong></div>
+          <div class="meta-card panel"><span>Kích thước stage</span><strong id="metaStage">—</strong></div>
+          <div class="meta-card panel"><span>Frame rate</span><strong id="metaRate">—</strong></div>
+        </section>
+      </section>
+
+      <aside class="right-column">
+        <section class="variables-panel panel">
+          <div class="section-heading variable-heading">
+            <div>
+              <h2>Runtime variables</h2>
+              <p><span id="liveCount">0</span> thuộc tính đang dò được</p>
+            </div>
+            <span id="scanBadge" class="small-badge">OFFLINE</span>
+          </div>
+          <div class="variable-tools">
+            <input id="searchInput" type="search" placeholder="Tìm tên biến / đường dẫn…" />
+            <select id="sourceFilter" aria-label="Lọc theo nguồn">
+              <option value="all">Tất cả</option>
+              <option value="runtime">Runtime</option>
+              <option value="candidate">Bytecode</option>
+              <option value="locked">Đang khóa</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table class="variable-table">
+              <thead><tr><th>Tên / đường dẫn</th><th>Giá trị</th><th>Khóa</th><th></th></tr></thead>
+              <tbody id="variableRows"><tr><td colspan="4" class="empty-cell">Nạp SWF để phân tích tên biến.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="variables-footer">
+            <span id="scanInfo">Chưa có dữ liệu</span>
+            <button id="addVariableButton" class="text-button" disabled>＋ Thêm tên theo dõi</button>
+          </div>
+        </section>
+
+        <section class="candidates-panel panel">
+          <div class="section-heading">
+            <div><h2>Tên tìm thấy trong SWF</h2><p>Ứng viên trích xuất từ bytecode, không phải tất cả đều là biến runtime</p></div>
+            <span id="candidateCount" class="count-badge">0</span>
+          </div>
+          <div id="candidateList" class="candidate-list"><div class="empty-cell">Chưa phân tích tệp.</div></div>
+        </section>
+
+        <section class="log-panel panel">
+          <div class="section-heading"><div><h2>Nhật ký</h2><p id="logCount">0 sự kiện</p></div><button id="clearLog" class="text-button">Xóa</button></div>
+          <div id="logList" class="log-list"></div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="bottom-status">
+      <span class="status-dot"></span><span id="bottomStatus">Sẵn sàng</span>
+      <span class="bottom-spacer"></span><span>Powered by AwayFL Player · Browser-local</span>
+    </footer>
+  </div>
+  <script type="module" src="/src/app.js"></script>
+</body>
+</html>
