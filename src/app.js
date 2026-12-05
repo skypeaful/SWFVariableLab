@@ -80,7 +80,7 @@ function renderRuntimeRows() {
   const rows = currentFilterRows();
   $('liveCount').textContent = state.runtimeRows.length.toLocaleString('vi-VN');
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">${state.player ? 'Không có thuộc tính runtime phù hợp bộ lọc.' : 'Chạy SWF bằng AwayFL để dò các thuộc tính runtime.'}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">${state.player ? 'Chưa thấy biến live (hãy vào màn chơi rồi bấm “Dò biến”).' : 'Chạy SWF bằng AwayFL để dò các thuộc tính runtime.'}</td></tr>`;
     return;
   }
   const active = document.activeElement;
@@ -165,6 +165,7 @@ function resolveManualPath(path) {
   const aliases = {
     player: state.player,
     root: state.player?.root,
+    adapter: state.player?.root?._adapter || state.player?.root?.adapter,
     handler: state.player?._avmHandler,
     debug: window._AWAY_DEBUG_PLAYER_,
     storage: window._AWAY_DEBUG_STORAGE
@@ -176,14 +177,12 @@ function resolveManualPath(path) {
     owner = aliases[parts.shift()];
   } else {
     const name = parts.length ? parts[0] : String(path);
-    for (const candidate of [state.player?.root, state.player?._avmHandler, state.player]) {
+    for (const candidate of [state.player?.root?._adapter, state.player?.root, state.player?._avmHandler, state.player]) {
       if (candidate && name in candidate) { owner = candidate; break; }
     }
     if (!owner) return null;
   }
-  if (!owner || !parts.length) {
-    if (owner && parts.length === 0) return null;
-  }
+  if (!owner || !parts.length) return null;
   for (let i = 0; i < parts.length - 1; i++) {
     try { owner = owner?.[parts[i]]; } catch { return null; }
     if (!owner || (typeof owner !== 'object' && typeof owner !== 'function')) return null;
@@ -204,9 +203,9 @@ function refreshRuntime(render = true) {
   if (!state.player) return;
   try {
     const result = scanRuntime(state.player, {
-      maxNodes: 1500,
-      maxDepth: 6,
-      maxRows: 250,
+      maxNodes: 2000,
+      maxDepth: 8,
+      maxRows: 300,
       candidates: new Set((state.analysis?.variables || []).map(v => v.name))
     });
     state.runtimeRows = result.rows;
@@ -356,9 +355,10 @@ async function startPlayer() {
       $('rescanButton').disabled = false;
       $('profileExport').disabled = false;
       setStatus('Đã nạp SWF bằng AwayFL.', 'Đang chạy');
-      setPlayerMessage('Runtime đang chạy mượt. Nhấn “Dò biến” nếu cần quét lại.');
+      setPlayerMessage('Runtime đang chạy. Vào màn chơi rồi nhấn “Dò biến”.');
       log(`AwayFL đã nạp ${state.file.name} (${state.analysis.signature} → FWS).`);
-      refreshRuntime(true);
+      // Chờ 500ms cho frame 1 khởi tạo xong biến rồi mới quét lần đầu
+      setTimeout(() => refreshRuntime(true), 500);
       if (state.runtimeTimer) clearInterval(state.runtimeTimer);
       state.runtimeTimer = setInterval(updateValueCells, 1500);
       syncLockTimer();
@@ -513,7 +513,7 @@ async function importProfile(file) {
   } catch (err) { log(`Nạp profile thất bại: ${err.message || err}`, 'error'); }
 }
 
-// Tự động chèn bàn phím ảo ngay dưới khung Flash (ép keyCode cho Chrome mobile)
+// Bàn phím ảo dưới khung Flash: giữ phím tối thiểu 120ms để AVM1 onEnterFrame kịp đọc Key.isDown()
 function initVirtualPad() {
   const viewport = $('playerViewport');
   if (!viewport || $('virtualPad')) return;
@@ -528,38 +528,44 @@ function initVirtualPad() {
   `;
   viewport.insertAdjacentElement('afterend', pad);
 
-  const dispatchVirtualKey = (type, key, code, keyCode) => {
-    const makeEvent = () => {
-      const ev = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true });
-      Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
-      Object.defineProperty(ev, 'which', { get: () => keyCode });
-      return ev;
-    };
-    const canvas = viewport.querySelector('canvas');
-    if (canvas) {
-      if (type === 'keydown') canvas.focus?.();
-      canvas.dispatchEvent(makeEvent());
-    }
-    document.dispatchEvent(makeEvent());
-    window.dispatchEvent(makeEvent());
+  const sendKeyEvent = (type, key, code, keyCode) => {
+    const ev = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
+    Object.defineProperty(ev, 'which', { get: () => keyCode });
+    Object.defineProperty(ev, 'charCode', { get: () => (type === 'keypress' ? keyCode : 0) });
+    // Chỉ gửi 1 lần vào canvas (sự kiện sẽ tự bubble lên document và window) hoặc window
+    const target = viewport.querySelector('canvas') || window;
+    target.dispatchEvent(ev);
   };
 
   pad.querySelectorAll('.vpad-btn').forEach(btn => {
     const { key, code, keycode } = btn.dataset;
     const kc = Number(keycode);
     let pressed = false;
+    let downTime = 0;
+    let releaseTimer = null;
+
     const down = e => {
       e.preventDefault();
       if (!state.player || pressed) return;
+      if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = null; }
       pressed = true;
-      dispatchVirtualKey('keydown', key, code, kc);
+      downTime = Date.now();
+      sendKeyEvent('keydown', key, code, kc);
     };
+
     const up = e => {
       e.preventDefault();
       if (!pressed) return;
-      pressed = false;
-      dispatchVirtualKey('keyup', key, code, kc);
+      const elapsed = Date.now() - downTime;
+      const delay = Math.max(0, 120 - elapsed);
+      releaseTimer = setTimeout(() => {
+        pressed = false;
+        releaseTimer = null;
+        sendKeyEvent('keyup', key, code, kc);
+      }, delay);
     };
+
     btn.addEventListener('pointerdown', down);
     btn.addEventListener('pointerup', up);
     btn.addEventListener('pointercancel', up);
@@ -579,7 +585,7 @@ $('searchInput').addEventListener('input', renderRuntimeRows);
 $('sourceFilter').addEventListener('change', renderRuntimeRows);
 $('clearLog').addEventListener('click', () => { $('logList').innerHTML = ''; $('logCount').textContent = '0 sự kiện'; });
 $('addVariableButton').addEventListener('click', () => {
-  const path = prompt('Nhập đường dẫn thuộc tính runtime (ví dụ: root.score, player.root.score hoặc handler.context.global.score):');
+  const path = prompt('Nhập đường dẫn thuộc tính runtime (ví dụ: root.score, adapter.score hoặc handler.context.global.score):');
   if (!path) return;
   const clean = path.trim();
   if (!clean) return;
