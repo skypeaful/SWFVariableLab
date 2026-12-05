@@ -1,8 +1,9 @@
 import './style.css';
 import './main.ts';
 import { inspectSwf } from './swf-parser.js';
-import { scanRuntime, coerceEditedValue, getAwayDebug } from './runtime-bridge.js';
+import { scanRuntime, findAVM1Context, coerceEditedValue, getAwayDebug } from './runtime-bridge.js';
 
+const APP_VERSION = 'v2.2';
 const $ = id => document.getElementById(id);
 const state = {
   file: null,
@@ -238,8 +239,8 @@ function refreshRuntime(render = true) {
     state.profilePending = remainingProfileItems;
     syncLockTimer();
 
-    $('scanInfo').textContent = `${result.visited.toLocaleString('vi-VN')} đối tượng · ${result.rows.length.toLocaleString('vi-VN')} biến game · không can thiệp VM`;
-    $('scanBadge').textContent = 'SNAPSHOT';
+    $('scanInfo').textContent = `${result.visited.toLocaleString('vi-VN')} đối tượng · ${result.rows.length.toLocaleString('vi-VN')} biến game · ${APP_VERSION}`;
+    $('scanBadge').textContent = 'SWFMONEY';
     $('scanBadge').classList.add('live');
     if (render) renderRuntimeRows();
   } catch (err) {
@@ -357,7 +358,7 @@ async function startPlayer() {
       setStatus('Đã nạp SWF bằng AwayFL.', 'Đang chạy');
       setPlayerMessage('Runtime đang chạy. Vào màn chơi rồi nhấn “Dò biến”.');
       log(`AwayFL đã nạp ${state.file.name} (${state.analysis.signature} → FWS).`);
-      setTimeout(() => refreshRuntime(true), 500);
+      setTimeout(() => refreshRuntime(true), 600);
       if (state.runtimeTimer) clearInterval(state.runtimeTimer);
       state.runtimeTimer = setInterval(updateValueCells, 1500);
       syncLockTimer();
@@ -512,7 +513,7 @@ async function importProfile(file) {
   } catch (err) { log(`Nạp profile thất bại: ${err.message || err}`, 'error'); }
 }
 
-// Bàn phím ảo dưới khung Flash: gửi thẳng document + giữ tối thiểu 120ms cho AVM1 onEnterFrame
+// Bàn phím ảo dưới khung Flash: gửi KeyboardEvent chuẩn keyCode + đồng bộ AVM1Key._keyStates
 function initVirtualPad() {
   const viewport = $('playerViewport');
   if (!viewport || $('virtualPad')) return;
@@ -527,12 +528,31 @@ function initVirtualPad() {
   `;
   viewport.insertAdjacentElement('afterend', pad);
 
+  const syncAVM1KeyState = (keyCode, isDown) => {
+    try {
+      const ctx = findAVM1Context(state.player);
+      const keyObj = ctx?.globals?.Key || ctx?.globals?.alGet?.('Key');
+      if (keyObj && keyObj._keyStates) {
+        if (isDown) {
+          keyObj._keyStates[keyCode] = 1;
+          if ('_lastKeyCode' in keyObj) keyObj._lastKeyCode = keyCode;
+        } else {
+          delete keyObj._keyStates[keyCode];
+        }
+      }
+    } catch {}
+  };
+
   const sendKeyEvent = (type, key, code, keyCode) => {
-    const ev = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true });
-    Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
-    Object.defineProperty(ev, 'which', { get: () => keyCode });
-    Object.defineProperty(ev, 'charCode', { get: () => (type === 'keypress' ? keyCode : 0) });
-    document.dispatchEvent(ev);
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') {
+      document.activeElement.blur();
+    }
+    syncAVM1KeyState(keyCode, type === 'keydown');
+    const ev = new KeyboardEvent(type, { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true });
+    try { Object.defineProperty(ev, 'keyCode', { get: () => keyCode }); } catch {}
+    try { Object.defineProperty(ev, 'which', { get: () => keyCode }); } catch {}
+    try { Object.defineProperty(ev, 'charCode', { get: () => 0 }); } catch {}
+    window.dispatchEvent(ev);
   };
 
   pad.querySelectorAll('.vpad-btn').forEach(btn => {
@@ -555,7 +575,7 @@ function initVirtualPad() {
       e.preventDefault();
       if (!pressed) return;
       const elapsed = Date.now() - downTime;
-      const delay = Math.max(0, 120 - elapsed);
+      const delay = Math.max(0, 150 - elapsed);
       releaseTimer = setTimeout(() => {
         pressed = false;
         releaseTimer = null;
@@ -609,5 +629,5 @@ $('fullscreenButton').addEventListener('click', async () => {
 $('fitButton').addEventListener('click', () => { if (state.player) attachStage(state.player); });
 window.addEventListener('resize', () => { if (state.player) attachStage(state.player); });
 
-log('SWF Variable Lab khởi động. AwayFL Player 0.2.56 sẽ được nạp khi chạy dev/build.');
+log(`SWF Variable Lab ${APP_VERSION} khởi động (AwayFL Player 0.2.56).`);
 log('Chỉ chạy SWF mà bạn tin cậy: ActionScript trong SWF có thể thực hiện hành vi không an toàn.', 'warn');
