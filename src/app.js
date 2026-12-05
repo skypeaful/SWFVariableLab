@@ -103,7 +103,7 @@ function renderRuntimeRows() {
 function locateCandidate(name) {
   $('searchInput').value = name;
   $('sourceFilter').value = 'all';
-  const matches = state.runtimeRows.filter(row => row.name === name || row.path.endsWith(`.${name}`) || row.path.includes(`[${JSON.stringify(name)}]`));
+  const matches = state.runtimeRows.filter(row => row.name.toLowerCase() === name.toLowerCase() || row.path.endsWith(`.${name}`) || row.path.includes(`[${JSON.stringify(name)}]`));
   if (matches.length) {
     renderRuntimeRows();
     const tr = [...$('variableRows').querySelectorAll('tr')].find(el => el.dataset.row === matches[0].id);
@@ -204,9 +204,9 @@ function refreshRuntime(render = true) {
   if (!state.player) return;
   try {
     const result = scanRuntime(state.player, {
-      maxNodes: 800,
-      maxDepth: 4,
-      maxRows: 200,
+      maxNodes: 1500,
+      maxDepth: 6,
+      maxRows: 250,
       candidates: new Set((state.analysis?.variables || []).map(v => v.name))
     });
     state.runtimeRows = result.rows;
@@ -224,7 +224,7 @@ function refreshRuntime(render = true) {
 
     const remainingProfileItems = [];
     for (const pending of state.profilePending) {
-      const row = state.runtimeRows.find(r => r.path === pending.path || (r.name === pending.name && r.path.endsWith(`.${pending.name}`)));
+      const row = state.runtimeRows.find(r => r.path === pending.path || (r.name.toLowerCase() === pending.name.toLowerCase() && r.path.endsWith(`.${pending.name}`)));
       if (row && state.targets.has(row.id)) {
         const target = state.targets.get(row.id);
         try {
@@ -513,7 +513,7 @@ async function importProfile(file) {
   } catch (err) { log(`Nạp profile thất bại: ${err.message || err}`, 'error'); }
 }
 
-// Tự động chèn bàn phím ảo ngay dưới khung Flash (không cần sửa index.html)
+// Tự động chèn bàn phím ảo ngay dưới khung Flash (ép keyCode cho Chrome mobile)
 function initVirtualPad() {
   const viewport = $('playerViewport');
   if (!viewport || $('virtualPad')) return;
@@ -529,10 +529,19 @@ function initVirtualPad() {
   viewport.insertAdjacentElement('afterend', pad);
 
   const dispatchVirtualKey = (type, key, code, keyCode) => {
-    const opts = { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true };
-    const target = viewport.querySelector('canvas') || window;
-    target.dispatchEvent(new KeyboardEvent(type, opts));
-    if (target !== window) window.dispatchEvent(new KeyboardEvent(type, opts));
+    const makeEvent = () => {
+      const ev = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
+      Object.defineProperty(ev, 'which', { get: () => keyCode });
+      return ev;
+    };
+    const canvas = viewport.querySelector('canvas');
+    if (canvas) {
+      if (type === 'keydown') canvas.focus?.();
+      canvas.dispatchEvent(makeEvent());
+    }
+    document.dispatchEvent(makeEvent());
+    window.dispatchEvent(makeEvent());
   };
 
   pad.querySelectorAll('.vpad-btn').forEach(btn => {
