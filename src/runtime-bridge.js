@@ -1,15 +1,21 @@
 const SKIP_KEYS = new Set([
-  'constructor','prototype','__proto__','parent','_parent','children','_children','stage','_stage',
+  'constructor','prototype','__proto__','parent','_parent','stage','_stage',
   'view','renderer','partition','graphics','geometry','material','texture','bitmap','assets','resources',
   'listeners','_listeners','events','_events','callbacks','_callbacks','canvas','container','element',
   'window','document','ownerDocument','style','classList','buffer','byteLength','byteOffset','length'
+]);
+
+// Các nhánh nội bộ bắt buộc phải đi qua để tới được biến AVM1/AVM2 trong AwayFL
+const TRAVERSE_INTERNAL = new Set([
+  '_avmHandler', '_avm1Context', '_root', '_children', '_scenes', '_ownProperties', 'adaptee', 'globals', 'context'
 ]);
 
 const RESERVED = new Set([
   'id','name','type','visible','alpha','x','y','z','rotation','rotationX','rotationY','scaleX','scaleY',
   'width','height','index','parentId','assetType','tabIndex','mouseEnabled','mouseChildren','blendMode',
   'filters','cacheAsBitmap','currentFrame','totalFrames','frameRate','stageWidth','stageHeight',
-  'loaderInfo','root','stage','transform','soundTransform','opaqueBackground','scrollRect'
+  'loaderInfo','root','stage','transform','soundTransform','opaqueBackground','scrollRect',
+  'valueOf','toString','hasOwnProperty'
 ]);
 
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_$]{0,63}$/;
@@ -24,19 +30,18 @@ function displayValue(value) {
   return String(value);
 }
 
-/**
- * Quét gọn kiểu SWFMoney: chỉ lấy biến game trên root/AVM scope,
- * ưu tiên khớp với tên biến trích xuất từ bytecode SWF để không bị rác.
- */
 export function scanRuntime(player, options = {}) {
-  const maxNodes = options.maxNodes ?? 800;
-  const maxDepth = options.maxDepth ?? 4;
-  const maxRows = options.maxRows ?? 200;
-  const candidateSet = options.candidates instanceof Set
-    ? options.candidates
-    : new Set((options.candidates || []).map(String));
+  const maxNodes = options.maxNodes ?? 1500;
+  const maxDepth = options.maxDepth ?? 6;
+  const maxRows = options.maxRows ?? 250;
+
+  // Chuyển toàn bộ tên biến ứng viên sang chữ thường để khớp với AVM1 (không phân biệt hoa/thường)
+  const candidateLower = new Set(
+    [...(options.candidates || [])].map(s => String(s).toLowerCase())
+  );
 
   const roots = [
+    ['player', player],
     ['root', player?.root],
     ['avm', player?._avmHandler]
   ].filter(([, value]) => isTraversable(value));
@@ -51,8 +56,9 @@ export function scanRuntime(player, options = {}) {
 
   const addRow = (path, key, value, source, getter, setter) => {
     if (rows.length >= maxRows) return;
-    if (seenNames.has(key)) return;
-    seenNames.add(key);
+    const lower = String(key).toLowerCase();
+    if (seenNames.has(lower)) return;
+    seenNames.add(lower);
 
     const id = path;
     rows.push({
@@ -72,32 +78,43 @@ export function scanRuntime(player, options = {}) {
     seen.add(obj);
     visited++;
 
-    // AVM1 _ownProperties (nơi AwayFL lưu biến ActionScript 1/2)
-    if (obj._ownProperties && typeof obj._ownProperties === 'object') {
-      const bag = obj._ownProperties;
+    // 1. Đọc trực tiếp biến AVM1 trong _ownProperties
+    let ownPropsDesc;
+    try { ownPropsDesc = Object.getOwnPropertyDescriptor(obj, '_ownProperties'); } catch {}
+    const bag = ownPropsDesc && Object.prototype.hasOwnProperty.call(ownPropsDesc, 'value') ? ownPropsDesc.value : null;
+    if (bag && typeof bag === 'object') {
       for (const rawKey of Object.keys(bag)) {
         const key = rawKey.startsWith('$Bg') ? rawKey.slice(3) : rawKey;
         if (!KEY_RE.test(key) || RESERVED.has(key)) continue;
-        if (candidateSet.size > 0 && !candidateSet.has(key)) continue;
+        if (candidateLower.size > 0 && !candidateLower.has(key.toLowerCase())) continue;
 
         const propDesc = bag[rawKey];
-        const val = propDesc && 'value' in propDesc ? propDesc.value : undefined;
+        const val = propDesc && typeof propDesc === 'object' && 'value' in propDesc ? propDesc.value : propDesc;
         if (isPrimitive(val)) {
           addRow(
             `${item.path}.${key}`, key, val, 'AVM1',
-            () => bag[rawKey]?.value,
-            next => { if (bag[rawKey]) bag[rawKey].value = next; }
+            () => (bag[rawKey] && typeof bag[rawKey] === 'object' && 'value' in bag[rawKey]) ? bag[rawKey].value : bag[rawKey],
+            next => {
+              if (bag[rawKey] && typeof bag[rawKey] === 'object' && 'value' in bag[rawKey]) bag[rawKey].value = next;
+              else bag[rawKey] = next;
+            }
           );
+        } else if (isTraversable(val) && item.depth < maxDepth) {
+          queue.push({ path: `${item.path}.${key}`, value: val, depth: item.depth + 1 });
         }
       }
     }
 
+    // 2. Duyệt thuộc tính thông thường (không gọi getter)
     let ownKeys;
     try { ownKeys = Object.getOwnPropertyNames(obj); } catch { continue; }
-    if (ownKeys.length > 300) ownKeys = ownKeys.slice(0, 300);
+    if (ownKeys.length > 400) ownKeys = ownKeys.slice(0, 400);
 
     for (const key of ownKeys) {
-      if (SKIP_KEYS.has(key) || key.startsWith('_')) continue;
+      if (SKIP_KEYS.has(key) || key === '_ownProperties') continue;
+      const isInternal = key.startsWith('_');
+      if (isInternal && !TRAVERSE_INTERNAL.has(key)) continue;
+
       let desc;
       try { desc = Object.getOwnPropertyDescriptor(obj, key); } catch { continue; }
       if (!desc || !Object.prototype.hasOwnProperty.call(desc, 'value')) continue;
@@ -105,15 +122,22 @@ export function scanRuntime(player, options = {}) {
       const value = desc.value;
       const displayKey = key.startsWith('$Bg') ? key.slice(3) : key;
 
-      if (isPrimitive(value)) {
+      if (!isInternal && isPrimitive(value)) {
         if (!KEY_RE.test(displayKey) || RESERVED.has(displayKey)) continue;
-        if (candidateSet.size > 0 && !candidateSet.has(displayKey)) continue;
+        if (candidateLower.size > 0 && !candidateLower.has(displayKey.toLowerCase())) continue;
 
         const path = `${item.path}.${displayKey}`;
         addRow(path, displayKey, value, item.path, () => obj[key], next => { obj[key] = next; });
       } else if (isTraversable(value) && item.depth < maxDepth) {
-        if (Array.isArray(value) && value.length > 200) continue;
-        queue.push({ path: `${item.path}.${key}`, value, depth: item.depth + 1 });
+        if (Array.isArray(value)) {
+          for (let i = 0; i < Math.min(value.length, 30); i++) {
+            if (isTraversable(value[i])) {
+              queue.push({ path: `${item.path}.${key}[${i}]`, value: value[i], depth: item.depth + 1 });
+            }
+          }
+        } else {
+          queue.push({ path: `${item.path}.${key}`, value, depth: item.depth + 1 });
+        }
       }
     }
   }
