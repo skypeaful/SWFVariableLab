@@ -13,7 +13,10 @@ const state = {
   locks: new Map(),
   runtimeTimer: null,
   lockTimer: null,
+<<<<<<< HEAD
   avmReady: false,
+=======
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   paused: false,
   profilePending: [],
   manualPaths: new Set()
@@ -137,7 +140,11 @@ function applyValue(id, keepLock = true) {
       target.lock?.(check);
     }
     log(`Đã ghi ${row.name} = ${displayProfileValue(check)}.`);
+<<<<<<< HEAD
     refreshRuntime(false);
+=======
+    updateValueCells();
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   } catch (err) { log(`Không thể sửa ${row.name}: ${err.message || err}`, 'error'); }
 }
 function displayProfileValue(v) { return v === null ? 'null' : typeof v === 'string' ? v : String(v); }
@@ -158,6 +165,10 @@ function toggleLock(id, enabled) {
     state.locks.delete(id);
     log(`Đã bỏ khóa ${row.name}.`);
   }
+<<<<<<< HEAD
+=======
+  syncLockTimer();
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   renderRuntimeRows();
   $('sourceFilter').value = $('sourceFilter').value;
 }
@@ -205,6 +216,7 @@ function resolveManualPath(path) {
 function refreshRuntime(render = true) {
   if (!state.player) return;
   try {
+<<<<<<< HEAD
     const result = scanRuntime(state.player, { maxNodes: 12000, maxDepth: 8, maxRows: 12000 });
     const hooks = window.SWFVariableLabHooks;
     hooks?.instrumentObjects?.(result.objects);
@@ -224,6 +236,28 @@ function refreshRuntime(render = true) {
       if (manual) { state.runtimeRows.push(manual.row); state.targets.set(manual.row.id, manual.target); }
     }
     // Restore imported locks when a matching live property appears.
+=======
+    // Explicit, bounded scan only. No VM/prototype hooks and no periodic graph walk.
+    const result = scanRuntime(state.player, {
+      maxNodes: 2500,
+      maxDepth: 5,
+      maxRows: 1800
+    });
+    state.runtimeRows = result.rows;
+    state.targets = new Map(result.targets);
+
+    for (const path of state.manualPaths) {
+      const manual = resolveManualPath(path);
+      if (manual) {
+        const existing = state.runtimeRows.findIndex(row => row.id === manual.row.id);
+        if (existing >= 0) state.runtimeRows[existing] = manual.row;
+        else state.runtimeRows.push(manual.row);
+        state.targets.set(manual.row.id, manual.target);
+      }
+    }
+
+    // Restore imported locks only after the matching object is found by a scan.
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
     const remainingProfileItems = [];
     for (const pending of state.profilePending) {
       const row = state.runtimeRows.find(r => r.path === pending.path || (r.name === pending.name && r.path.endsWith(`.${pending.name}`)));
@@ -232,15 +266,28 @@ function refreshRuntime(render = true) {
         try {
           const next = coerceEditedValue(pending.value, target.get());
           target.set(next);
+<<<<<<< HEAD
           target.lock?.(next);
           state.locks.set(row.id, { value: displayProfileValue(next), typedValue: next });
+=======
+          state.locks.set(row.id, { value: displayProfileValue(next), typedValue: next });
+          row.value = displayProfileValue(next);
+          row.rawValue = next;
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
         } catch { remainingProfileItems.push(pending); }
       } else remainingProfileItems.push(pending);
     }
     state.profilePending = remainingProfileItems;
+<<<<<<< HEAD
     const hookStatus = hooks?.status?.();
     $('scanInfo').textContent = `${result.visited.toLocaleString('vi-VN')} đối tượng · ${hookedRows.length.toLocaleString('vi-VN')} hook vars · AVM1 ${hookStatus?.avm1 ? 'ON' : 'OFF'} / AVM2 ${hookStatus?.avm2 ? 'ON' : 'OFF'}${result.truncated ? ' · đã giới hạn phạm vi' : ''}`;
     $('scanBadge').textContent = 'LIVE';
+=======
+    syncLockTimer();
+
+    $('scanInfo').textContent = `${result.visited.toLocaleString('vi-VN')} đối tượng đã dò · ${result.rows.length.toLocaleString('vi-VN')} thuộc tính · không can thiệp VM${result.truncated ? ' · đã giới hạn phạm vi' : ''}`;
+    $('scanBadge').textContent = 'SNAPSHOT';
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
     $('scanBadge').classList.add('live');
     if (render) renderRuntimeRows();
   } catch (err) {
@@ -257,6 +304,19 @@ function enforceLocks() {
   }
 }
 
+<<<<<<< HEAD
+=======
+function syncLockTimer() {
+  if (state.locks.size && !state.lockTimer) {
+    // Locking is opt-in. No timer runs at all while the user has no locked variables.
+    state.lockTimer = setInterval(enforceLocks, 300);
+  } else if (!state.locks.size && state.lockTimer) {
+    clearInterval(state.lockTimer);
+    state.lockTimer = null;
+  }
+}
+
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 function stageRect() {
   const rect = $('playerViewport').getBoundingClientRect();
   return { x: 0, y: 0, w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) };
@@ -285,6 +345,11 @@ async function startPlayer() {
   $('pauseButton').textContent = 'Ⅱ Tạm dừng';
   if (state.runtimeTimer) clearInterval(state.runtimeTimer);
   if (state.lockTimer) clearInterval(state.lockTimer);
+<<<<<<< HEAD
+=======
+  state.runtimeTimer = null;
+  state.lockTimer = null;
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   if (state.player) {
     try { getAwayDebug()?._setRAFState('stop'); } catch {}
     const oldContainer = state.player?.view?.stage?.container;
@@ -292,9 +357,12 @@ async function startPlayer() {
     state.player = null;
     window.AVMPlayer = null;
   }
+<<<<<<< HEAD
   const hooks = window.SWFVariableLabHooks;
   hooks?.reset?.();
   hooks?.setCandidates?.(state.analysis.variables.map(item => item.name));
+=======
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   state.locks.clear();
   state.targets.clear();
   state.runtimeRows = [];
@@ -352,9 +420,15 @@ async function startPlayer() {
       log(`AwayFL đã nạp ${state.file.name} (${state.analysis.signature} → FWS).`);
       refreshRuntime(true);
       if (state.runtimeTimer) clearInterval(state.runtimeTimer);
+<<<<<<< HEAD
       if (state.lockTimer) clearInterval(state.lockTimer);
       state.runtimeTimer = setInterval(() => { refreshRuntime(false); updateValueCells(); }, 900);
       state.lockTimer = setInterval(enforceLocks, 80);
+=======
+      // Read only rows already discovered; never repeat the recursive object scan.
+      state.runtimeTimer = setInterval(updateValueCells, 1500);
+      syncLockTimer();
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
       renderRuntimeRows();
     });
     player.load();
@@ -369,6 +443,7 @@ async function startPlayer() {
 }
 
 function updateValueCells() {
+<<<<<<< HEAD
   const visible = currentFilterRows();
   for (const row of visible) {
     const target = state.targets.get(row.id);
@@ -376,6 +451,23 @@ function updateValueCells() {
     if (!target || !input || document.activeElement === input) continue;
     const lock = state.locks.get(row.id);
     try { input.value = lock ? lock.value : displayProfileValue(target.get()); } catch {}
+=======
+  // Update only the rows currently mounted in the table (at most 600).
+  // This is intentionally a shallow value refresh, never a graph traversal.
+  for (const input of $('variableRows').querySelectorAll('[data-value]')) {
+    if (document.activeElement === input) continue;
+    const id = input.dataset.value;
+    const row = getRow(id);
+    const target = state.targets.get(id);
+    if (!row || !target) continue;
+    const lock = state.locks.get(id);
+    try {
+      const value = lock ? lock.typedValue : target.get();
+      row.value = displayProfileValue(value);
+      row.rawValue = value;
+      input.value = lock ? lock.value : row.value;
+    } catch {}
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   }
 }
 
@@ -383,6 +475,11 @@ async function openSwf(file) {
   if (!file) return;
   if (state.runtimeTimer) clearInterval(state.runtimeTimer);
   if (state.lockTimer) clearInterval(state.lockTimer);
+<<<<<<< HEAD
+=======
+  state.runtimeTimer = null;
+  state.lockTimer = null;
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   if (state.player) {
     try { getAwayDebug()?._setRAFState('stop'); } catch {}
     state.player?.view?.stage?.container?.remove?.();
@@ -394,9 +491,13 @@ async function openSwf(file) {
   state.runtimeRows = [];
   state.targets.clear();
   state.locks.clear();
+<<<<<<< HEAD
   window.SWFVariableLabHooks?.reset?.();
   state.manualPaths.clear();
   state.avmReady = false;
+=======
+  state.manualPaths.clear();
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   state.paused = false;
   $('pauseButton').textContent = 'Ⅱ Tạm dừng';
   $('runButton').disabled = true;
@@ -470,7 +571,10 @@ function stepFrame() {
     $('pauseButton').textContent = '▶ Tiếp tục';
     setPlayerMessage('Đã chạy một nhịp requestAnimationFrame.');
     log('Đã yêu cầu AwayFL tiến một nhịp frame.');
+<<<<<<< HEAD
     refreshRuntime(false);
+=======
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
     updateValueCells();
   } catch (err) { log(`Step frame lỗi: ${err.message || err}`, 'error'); }
 }
@@ -524,7 +628,14 @@ $('addVariableButton').addEventListener('click', () => {
     return;
   }
   state.manualPaths.add(clean);
+<<<<<<< HEAD
   refreshRuntime(true);
+=======
+  const existing = state.runtimeRows.findIndex(row => row.id === manual.row.id);
+  if (existing >= 0) state.runtimeRows[existing] = manual.row;
+  else state.runtimeRows.push(manual.row);
+  state.targets.set(manual.row.id, manual.target);
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
   $('searchInput').value = manual.row.name;
   renderRuntimeRows();
   log(`Đã thêm theo dõi ${clean}.`);
@@ -535,6 +646,7 @@ $('fullscreenButton').addEventListener('click', async () => {
 });
 $('fitButton').addEventListener('click', () => { if (state.player) attachStage(state.player); });
 window.addEventListener('resize', () => { if (state.player) attachStage(state.player); });
+<<<<<<< HEAD
 window.addEventListener('swflab:avm-ready', e => {
   state.avmReady = true;
   const ver = e.detail?.version;
@@ -542,6 +654,9 @@ window.addEventListener('swflab:avm-ready', e => {
   log(`AwayFL khởi tạo AVM${ver === 1 ? '1' : '2'}.`);
   refreshRuntime(true);
 });
+=======
+
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 
 log('SWF Variable Lab khởi động. AwayFL Player 0.2.56 sẽ được nạp khi chạy dev/build.');
 log('Chỉ chạy SWF mà bạn tin cậy: ActionScript trong SWF có thể thực hiện hành vi không an toàn.', 'warn');

@@ -1,10 +1,21 @@
 # SWF Variable Lab — AwayFL Web Edition
 
+<<<<<<< HEAD
+=======
+## Chế độ tương thích AwayFL
+
+Player dùng trực tiếp lớp `AVMPlayer` của AwayFL; không sửa prototype AVM1/AVM2, không thay accessor `$Bg...`, không tắt cờ tối ưu trait. Quét object chỉ diễn ra theo yêu cầu, giới hạn khoảng 2.500 object / 5 tầng; khi game đang chạy chỉ đọc lại các hàng đã tìm thấy, không quét đệ quy liên tục.
+
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 Ứng dụng HTML/JavaScript chạy SWF bằng AwayFL, đọc FWS/CWS/ZWS, phân tích tên biến ứng viên và theo dõi/sửa/khóa một số thuộc tính AVM1/AVM2 mà runtime phơi bày.
 
 ## A. Đưa mã nguồn lên GitHub bằng trình duyệt
 
+<<<<<<< HEAD
 1. Tải và giải nén `SWFVariableLab-AwayFL-Web.zip` trên máy tính/điện thoại.
+=======
+1. Tải và giải nén `SWFVariableLab-AwayFL-Web-Optimized.zip` trên máy tính/điện thoại.
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 2. Tạo repository mới trên GitHub, ví dụ `swf-variable-lab`. Để dễ thao tác, chọn **Public** và không tạo README/.gitignore/license vì project đã có sẵn.
 3. Trong repository, chọn **Add file → Upload files**.
 4. Upload *các file và thư mục bên trong* `SWFVariableLab-Web`, không upload riêng thư mục cha. Ở cấp gốc repo phải thấy `package.json`, `index.html`, `src/`, `tests/`, `.github/`.
@@ -51,7 +62,11 @@ Nếu chỉ có file ZIP trên điện thoại:
 ```bash
 termux-setup-storage
 cd ~/storage/downloads
+<<<<<<< HEAD
 unzip SWFVariableLab-AwayFL-Web.zip -d ~/swflab
+=======
+unzip SWFVariableLab-AwayFL-Web-Optimized.zip -d ~/swflab
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 cd ~/swflab/SWFVariableLab-Web
 ```
 
@@ -139,6 +154,10 @@ Không dùng `git push --force` trừ khi bạn chủ động muốn ghi đè l�
 
 ## G. Kiểm thử và giới hạn
 
+<<<<<<< HEAD
 `npm test` chạy test parser FWS/CWS và test unit hook AVM1/AVM2. Test hook dùng fixture mô phỏng API, không thay thế thử nghiệm trên AwayFL Player thật. Các biến local/register/operand stack và thuộc tính không được runtime phơi bày vẫn không thể bảo đảm sửa được.
+=======
+`npm test` chạy kiểm thử parser và bộ quét runtime. Bản này không cài hook toàn cục lên AVM1/AVM2; việc dò biến là snapshot có giới hạn và chỉ chạy khi bắt đầu game hoặc người dùng bấm Dò lại. Giá trị local/register/operand stack và thuộc tính không được runtime phơi bày vẫn không thể bảo đảm sửa được. Lock chỉ là cơ chế ghi lại giá trị theo chu kỳ 300 ms khi người dùng chủ động bật, không phải VM write barrier.
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 
 Chỉ chạy SWF bạn tin cậy. ActionScript có thể thực hiện hành vi không mong muốn trong runtime trình duyệt.

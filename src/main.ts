@@ -1,4 +1,5 @@
 import { AVMPlayer } from '@awayfl/awayfl-player';
+<<<<<<< HEAD
 import { AVM1Object } from '@awayfl/avm1';
 import { ASObject, Settings as AVM2Settings } from '@awayfl/avm2';
 import { installAwayFLHooks } from './vm-hooks.js';
@@ -36,9 +37,21 @@ class SWFVariableLabPlayer extends AVMPlayer {
 }
 
 (window as any).AVMPlayerClass = SWFVariableLabPlayer;
+=======
+
+// Keep AwayFL's AVM1/AVM2 implementation untouched.
+// SWF Variable Lab inspects runtime objects only after an explicit scan action;
+// it does not patch AVM prototypes, JIT fields, traits, or VM settings.
+(window as any).AVMPlayerClass = AVMPlayer;
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 (window as any).SWFVariableLabRuntime = {
   name: 'AwayFL Player',
   package: '@awayfl/awayfl-player',
   version: '0.2.56',
+<<<<<<< HEAD
   hooks: vmHooks.status()
+=======
+  instrumentation: 'disabled',
+  note: 'Native AwayFL execution; manual read-only reflection until the user edits a value.'
+>>>>>>> c3bc917 (Remove invasive AwayFL hooks and optimize runtime scanning)
 };
