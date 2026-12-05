@@ -203,8 +203,8 @@ function refreshRuntime(render = true) {
   if (!state.player) return;
   try {
     const result = scanRuntime(state.player, {
-      maxNodes: 2000,
-      maxDepth: 8,
+      maxNodes: 1500,
+      maxDepth: 6,
       maxRows: 300,
       candidates: new Set((state.analysis?.variables || []).map(v => v.name))
     });
@@ -357,7 +357,6 @@ async function startPlayer() {
       setStatus('Đã nạp SWF bằng AwayFL.', 'Đang chạy');
       setPlayerMessage('Runtime đang chạy. Vào màn chơi rồi nhấn “Dò biến”.');
       log(`AwayFL đã nạp ${state.file.name} (${state.analysis.signature} → FWS).`);
-      // Chờ 500ms cho frame 1 khởi tạo xong biến rồi mới quét lần đầu
       setTimeout(() => refreshRuntime(true), 500);
       if (state.runtimeTimer) clearInterval(state.runtimeTimer);
       state.runtimeTimer = setInterval(updateValueCells, 1500);
@@ -513,7 +512,7 @@ async function importProfile(file) {
   } catch (err) { log(`Nạp profile thất bại: ${err.message || err}`, 'error'); }
 }
 
-// Bàn phím ảo dưới khung Flash: giữ phím tối thiểu 120ms để AVM1 onEnterFrame kịp đọc Key.isDown()
+// Bàn phím ảo dưới khung Flash: gửi thẳng document + giữ tối thiểu 120ms cho AVM1 onEnterFrame
 function initVirtualPad() {
   const viewport = $('playerViewport');
   if (!viewport || $('virtualPad')) return;
@@ -533,9 +532,7 @@ function initVirtualPad() {
     Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
     Object.defineProperty(ev, 'which', { get: () => keyCode });
     Object.defineProperty(ev, 'charCode', { get: () => (type === 'keypress' ? keyCode : 0) });
-    // Chỉ gửi 1 lần vào canvas (sự kiện sẽ tự bubble lên document và window) hoặc window
-    const target = viewport.querySelector('canvas') || window;
-    target.dispatchEvent(ev);
+    document.dispatchEvent(ev);
   };
 
   pad.querySelectorAll('.vpad-btn').forEach(btn => {
