@@ -1,9 +1,12 @@
 const SKIP_KEYS = new Set([
   'constructor','prototype','__proto__','parent','_parent',
-  'view','renderer','partition','graphics','geometry','material','texture','bitmap','assets','resources',
+  'view','_view','renderer','_renderer','partition','_partition','graphics','_graphics',
+  'geometry','_geometry','material','_material','texture','_texture','bitmap','assets','resources',
   'listeners','_listeners','events','_events','callbacks','_callbacks','canvas','container','element',
   'window','document','ownerDocument','style','classList','buffer','byteLength','byteOffset','length',
-  '_matrix3D','_concatenatedMatrix3D','_inverseConcatenatedMatrix3D','_colorTransform','_bounds'
+  '_projection','projection','_viewFrustum','_frustum','_matrix3D','_concatenatedMatrix3D',
+  '_inverseConcatenatedMatrix3D','_colorTransform','_bounds','_natives','builtins','_builtins',
+  '_factory','_mouseManager','_touchManager','_soundManager','_audioContext','_loader','_avmStage'
 ]);
 
 const RESERVED = new Set([
@@ -11,7 +14,7 @@ const RESERVED = new Set([
   'width','height','index','parentId','assetType','tabIndex','mouseEnabled','mouseChildren','blendMode',
   'filters','cacheAsBitmap','currentFrame','totalFrames','frameRate','stageWidth','stageHeight',
   'loaderInfo','root','stage','transform','soundTransform','opaqueBackground','scrollRect',
-  'valueOf','toString','hasOwnProperty'
+  'valueOf','toString','hasOwnProperty','DOWN','UP','LEFT','RIGHT','END','HOME','SPACE','ENTER','TAB'
 ]);
 
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_$]{0,63}$/;
@@ -35,14 +38,31 @@ export function scanRuntime(player, options = {}) {
     [...(options.candidates || [])].map(s => String(s).toLowerCase())
   );
 
-  const roots = [
-    ['player', player],
-    ['root', player?.root],
-    ['root.adapter', player?.root?._adapter || player?.root?.adapter],
-    ['avm', player?._avmHandler]
-  ].filter(([, value]) => isTraversable(value));
+  // Lấy trực tiếp AVM1Context và _level0 (nơi chứa toàn bộ biến game AVM1)
+  const avm1Context =
+    player?._avmHandler?._factory?.avm1Context ||
+    player?._avmHandler?.avm1Context ||
+    player?.avm1Context ||
+    null;
 
-  const queue = roots.map(([path, value]) => ({ path, value, depth: 0 }));
+  const roots = [];
+  if (avm1Context?.levels && typeof avm1Context.levels === 'object') {
+    for (const lvl of Object.keys(avm1Context.levels)) {
+      roots.push([`_level${lvl}`, avm1Context.levels[lvl]]);
+    }
+  }
+  if (avm1Context?.root) roots.push(['avm1.root', avm1Context.root]);
+  if (avm1Context?.globals) roots.push(['avm1.globals', avm1Context.globals]);
+  if (player?.root?._adapter || player?.root?.adapter) {
+    roots.push(['root.adapter', player.root._adapter || player.root.adapter]);
+  }
+  if (player?.root) roots.push(['root', player.root]);
+  if (player?._avmHandler) roots.push(['avm', player._avmHandler]);
+
+  const queue = roots
+    .filter(([, value]) => isTraversable(value))
+    .map(([path, value]) => ({ path, value, depth: 0 }));
+
   const seen = new WeakSet();
   const seenNames = new Set();
   const rows = [];
@@ -112,7 +132,7 @@ export function scanRuntime(player, options = {}) {
       }
     }
 
-    // 2. Duyệt Map/Set thông thường nếu có
+    // 2. Duyệt Map thông thường nếu có
     if (obj instanceof Map) {
       let count = 0;
       for (const [k, v] of obj.entries()) {
@@ -129,7 +149,7 @@ export function scanRuntime(player, options = {}) {
       continue;
     }
 
-    // 3. Duyệt thuộc tính own data (không gọi getter để tránh làm lỗi runtime)
+    // 3. Duyệt thuộc tính own data (không gọi getter)
     let ownKeys;
     try { ownKeys = Object.getOwnPropertyNames(obj); } catch { continue; }
     if (ownKeys.length > 400) ownKeys = ownKeys.slice(0, 400);
@@ -153,7 +173,6 @@ export function scanRuntime(player, options = {}) {
         const path = `${item.path}.${displayKey}`;
         addRow(path, displayKey, value, item.path, () => obj[key], next => { obj[key] = next; });
       } else if (isTraversable(value) && item.depth < maxDepth) {
-        // Cho phép đi qua các nhánh object nội bộ như _adapter, _children, _levels, _avm1Context...
         if (Array.isArray(value)) {
           for (let i = 0; i < Math.min(value.length, 40); i++) {
             if (isTraversable(value[i])) {
